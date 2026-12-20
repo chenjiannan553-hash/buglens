@@ -1,10 +1,11 @@
-# buglens
+# BugLens
+
+简体中文 · [English](README.en.md)
 
 **零依赖的缺陷跟踪与发布验收 CLI。** 把"这个版本能不能上"从口头争论，变成一条有退出码的命令。
 
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
-![tests](https://img.shields.io/badge/tests-118%20passed-brightgreen)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 
 [![CI](https://github.com/chenjiannan553-hash/buglens/actions/workflows/ci.yml/badge.svg)](https://github.com/chenjiannan553-hash/buglens/actions/workflows/ci.yml)
@@ -44,7 +45,7 @@ buglens 的判断是：**信息不结构化 = 没提 Bug。证据不足 = 不能
 | 本地看板 | 单文件 HTML 可视化，127.0.0.1 只读服务 | `serve` |
 | 示例数据 | 一条命令造出可演示的数据集 | `demo` |
 | **增量能力** | 批量操作、6 张报表、审计、模板、SLA、时间筛选等 **30 条** | `bulk` / `report` / `audit` / `template` / `tag` / `note` |
-| 工程配套 | 150 个单测 + 3 平台 CI + ruff | — |
+| 工程配套 | 自动化测试、三平台 CI 和 Ruff 检查 | — |
 
 30 条增量能力的逐条清单与兼容性说明见 [docs/FEATURES.md](docs/FEATURES.md)。
 这一批**不改既有表结构、不改既有命令签名**，旧数据库打开即用。
@@ -233,7 +234,7 @@ buglens/
 │   ├── table.py          中文等宽表格
 │   ├── extras.py         批量 / 报表 / 审计 / 模板（30 条增量能力）
 │   └── demo.py           示例数据
-├── tests/                150 个单测
+├── tests/                自动化测试
 ├── scripts/              30 条能力端到端冒烟
 ├── docs/                 使用手册、架构说明、功能清单
 └── .github/workflows/    CI
