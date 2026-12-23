@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -125,12 +125,9 @@ def render_summary(s: Summary) -> str:
 def trend(bugs: list[Bug], days: int = 7) -> list[tuple[str, int]]:
     """最近 N 天每天新增数，供折线/柱状展示。"""
     today = _now().date()
-    buckets: dict[str, int] = defaultdict(int)
-    for offset in range(days - 1, -1, -1):
-        key = (today - timedelta(days=offset)).strftime("%m-%d")
-        buckets[key] = 0
+    buckets = {today - timedelta(days=i): 0 for i in range(days - 1, -1, -1)}
     for bug in bugs:
-        key = parse_iso(bug.created_at).strftime("%m-%d")
-        if key in buckets:
-            buckets[key] += 1
-    return list(buckets.items())
+        date = parse_iso(bug.created_at).date()
+        if date in buckets:
+            buckets[date] += 1
+    return [(day.strftime("%m-%d"), count) for day, count in buckets.items()]

@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-**零依赖的缺陷跟踪与发布验收 CLI。** 把"这个版本能不能上"从口头争论，变成一条有退出码的命令。
+**本地缺陷跟踪与发布验收工具。** 用一条命令检查发布条件，查看哪些缺陷和验收项仍在阻断上线。
 
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
@@ -12,19 +12,21 @@
 
 ---
 
-## 为什么会有这个工具
+## 从一次发布检查开始
 
-大多数团队的 Bug 记录散在聊天框、Excel 和"我记得"里。于是每次发版都会重演同一段对话：
+[English workflow](docs/WORKFLOW.en.md) · [使用手册](docs/USAGE.md) · [报告问题或分享使用体验](https://github.com/chenjiannan553-hash/buglens/issues/new/choose) · [参与贡献](CONTRIBUTING.md)
 
-> 「S1 都清了吗？」「应该清了吧。」「你确定？」「……我查查。」
+BugLens 把缺陷和验收记录保存在本地 SQLite 文件中。测试人员可以在浏览器筛选待处理的问题，构建脚本可以读取 JSON 或 JUnit XML，判断是否继续发布。运行时只需 Python 3.9 或以上版本。
 
-buglens 的判断是：**信息不结构化 = 没提 Bug。证据不足 = 不能上线。** 所以它做了三件不太讨喜的事：
+在仓库根目录运行 `python3 scripts/check-release.py`，脚本会在临时目录演示一次发布，退出时自动清理。你会看到三次检查的结果。
 
-1. **缺字段直接退回**，不给你"先记下来再说"的口子
-2. **非法状态流转直接拒绝**，跳过验证的路径物理上不存在
-3. **门禁有退出码**，能挂 CI、能挂 pre-push，不靠人盯
+| 场景 | 发布结果 | 触发规则 |
+| --- | --- | --- |
+| 回归检查尚未完成 | 阻断 | `checklist` |
+| 完成验收，当前没有阻断缺陷 | 放行 | 全部阻断规则通过 |
+| 导入示例 CSV 后出现新的 S1 | 再次阻断 | `open_s1` |
 
-它不联网、不上传、不做账号体系。数据就在一个本地 SQLite 文件里，删掉即消失。
+[查看可执行示例](scripts/check-release.py) · [查看示例数据](examples/sample.csv) · [查看版本变化](CHANGELOG.md)
 
 ---
 
@@ -36,32 +38,41 @@ buglens 的判断是：**信息不结构化 = 没提 Bug。证据不足 = 不能
 | 状态机 | 7 状态、显式流转表，非法迁移拒绝并给出可选目标 | `set` |
 | 审计留痕 | 每次状态变更记录操作人、备注、时间 | `show` |
 | 指纹查重 | 标题 55% + 步骤 30% + 实际结果 15% 加权相似度 | `add` 自动 / `dedupe` |
-| 发布门禁 | 5 条规则，阻断项决定退出码 | `gate` |
+| 发布门禁 | 可要求验收清单，输出文本、JSON 或 JUnit XML | `gate` |
 | 验收清单 | 按版本管理 Checklist，联动门禁 | `check` |
 | 多维查询 | 状态/级别/模块/处理人/标签/关键词六维组合 | `list` / `search` |
 | 统计看板 | 分布、条形图、滞留时长、新增趋势 | `stats --trend 7` |
 | 五种导出 | Markdown / CSV / HTML / JSON / JSONL | `export` |
-| 容错导入 | CSV/JSON 双格式，坏行隔离不污染整批 | `import --dry-run` |
-| 本地看板 | 单文件 HTML 可视化，127.0.0.1 只读服务 | `serve` |
+| 容错导入 | CSV / TSV / JSON / JSONL，支持整批校验 | `import --dry-run` |
+| 本地看板 | 离线搜索与筛选、深色模式、窄屏布局 | `serve` |
+| 完整备份 | 保留缺陷、历史、清单和模板，校验副本 | `backup` |
 | 示例数据 | 一条命令造出可演示的数据集 | `demo` |
 | **增量能力** | 批量操作、6 张报表、审计、模板、SLA、时间筛选等 **30 条** | `bulk` / `report` / `audit` / `template` / `tag` / `note` |
 | 工程配套 | 自动化测试、三平台 CI 和 Ruff 检查 | — |
 
-30 条增量能力的逐条清单与兼容性说明见 [docs/FEATURES.md](docs/FEATURES.md)。
-这一批**不改既有表结构、不改既有命令签名**，旧数据库打开即用。
+[1.1 功能清单](docs/FEATURES.md)记录上一版本的 30 项功能。1.2 沿用原有数据库结构。
 
 ---
 
-## 30 秒上手
+## 快速上手
 
 ```bash
 git clone https://github.com/chenjiannan553-hash/buglens.git
 cd buglens
 
-python3 -m buglens demo          # 造示例数据
-python3 -m buglens stats         # 看概览
-python3 -m buglens gate --release 2.4.0   # 门禁评估
-python3 -m buglens serve         # 浏览器看板
+python3 scripts/check-release.py
+python3 -m buglens --db buglens-demo.db demo
+python3 -m buglens --db buglens-demo.db serve
+```
+
+浏览器打开本地看板后，点「未闭环 S1」查看 3 条阻断缺陷，再选择「账号」模块，可定位到一条登录故障。按 Ctrl+C 停止服务。重复试用时可直接启动已有示例库。
+
+要保存到本地，或把结果提供给自动化工具，可运行以下命令。最后一条会因示例中的阻断项返回退出码 1。
+
+```bash
+python3 -m buglens --db buglens-demo.db backup --out export/before.db
+python3 -m buglens --db buglens-demo.db export --open-only --format html --out export/open.html
+python3 -m buglens --db buglens-demo.db gate --release 2.4.0 --require-checklist --format json
 ```
 
 不需要 `pip install` 任何东西。想装成全局命令：
@@ -73,7 +84,7 @@ buglens --help
 
 ---
 
-## 它到底拦什么
+## 如何判定发布条件
 
 ### 录入：缺一项就退回
 
@@ -139,7 +150,7 @@ $ echo $?
 | 1 | S1 清零 | 是 | 未闭环 S1 一律阻断，不接受口头豁免 |
 | 2 | S2 ≤ 阈值 | 是 | 默认 3，`--max-s2` 可调 |
 | 3 | S1/S2 已指派 | 是 | 没人负责的高级别缺陷视为未处理 |
-| 4 | 验收清单完成 | 是 | 清单存在且全部勾选 |
+| 4 | 验收清单完成 | 有条件 | 有未完成项就阻断。空清单默认警告，`--require-checklist` 可改成阻断 |
 | 5 | 待验证不堆积 | 否 | > 5 条给 WARN |
 
 ---
@@ -158,11 +169,13 @@ $ echo $?
 | `stats` | 统计概览 | `buglens stats --trend 14` |
 | `dedupe` | 全量查重 | `buglens dedupe --threshold 0.8` |
 | `gate` | 发布门禁 | `buglens gate --release 2.4.0 --report gate.txt` |
+| `backup` | 创建完整备份 | `buglens backup --out export/rc1.db` |
+| `report` | 机器可读报表 | `buglens report trend --days 7 --json` |
 | `check` | 验收清单 | `buglens check add --release 2.4.0 --item "回归通过"` |
 | `export` | 导出 | `buglens export --format html --out board.html` |
-| `import` | 导入 | `buglens import data.csv --dry-run` |
+| `import` | 导入 | `buglens import data.jsonl --strict --dry-run` |
 | `serve` | 本地看板 | `buglens serve --port 8770` |
-| `demo` | 示例数据 | `buglens demo --force` |
+| `demo` | 示例数据 | `buglens --db buglens-demo.db demo` |
 | `rm` | 删除 | `buglens rm 5 --yes` |
 | `config` | 当前配置 | `buglens config` |
 
@@ -210,6 +223,7 @@ bugs ──1:N──► history          （状态流转审计）
 | `bugs` | title, module, severity(S1-S4), status, reporter, env, steps, actual, expected, assignee, tags |
 | `history` | bug_id, from_status, to_status, actor, note, at |
 | `checklist` | release, item, done, owner |
+| `templates` | name, data, created_at |
 
 数据库默认在 `./buglens.db`，用 `BUGLENS_DB` 环境变量或 `--db` 覆盖。
 
@@ -220,7 +234,7 @@ bugs ──1:N──► history          （状态流转审计）
 ```
 buglens/
 ├── buglens/
-│   ├── cli.py            argparse 入口，23 个子命令
+│   ├── cli.py            argparse 入口
 │   ├── models.py         数据类与常量
 │   ├── db.py             SQLite 持久化，唯一的数据访问层
 │   ├── validator.py      强校验
@@ -228,8 +242,9 @@ buglens/
 │   ├── dedupe.py         difflib 加权相似度
 │   ├── gate.py           门禁规则
 │   ├── stats.py          统计聚合
-│   ├── report.py         md / csv / html 渲染
-│   ├── importer.py       csv / json 解析
+│   ├── report.py         导出与文件写入
+│   ├── dashboard.py      离线 HTML 看板
+│   ├── importer.py       CSV / TSV / JSON / JSONL 解析
 │   ├── web.py            http.server 只读看板
 │   ├── table.py          中文等宽表格
 │   ├── extras.py         批量 / 报表 / 审计 / 模板（30 条增量能力）
@@ -246,6 +261,13 @@ buglens/
 
 ---
 
+## 反馈与贡献
+
+欢迎分享真实使用体验，例如一次 CI 接入、一次从表格迁移的过程，或一项难以理解的门禁提示。请用匿名示例替换项目与人员信息，无需上传数据库。
+
+- [使用反馈 / Field report](https://github.com/chenjiannan553-hash/buglens/issues/new?template=field_report.yml)
+- [如何验证改动和提交贡献](CONTRIBUTING.md)
+
 ## 已知边界
 
 - 单机单进程，没有并发写保护（SQLite 默认行为，多进程写会串行化）
@@ -259,4 +281,4 @@ buglens/
 
 ## License
 
-MIT
+[MIT](LICENSE)

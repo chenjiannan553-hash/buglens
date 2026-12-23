@@ -1,7 +1,7 @@
 .PHONY: help test lint smoke demo clean build install
 
 PY ?= python3
-DB ?= buglens.db
+DB ?= buglens-demo.db
 
 help:  ## 显示可用命令
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -12,23 +12,17 @@ test:  ## 跑全部单测
 
 lint:  ## 静态检查
 	$(PY) -m compileall -q buglens
-	-$(PY) -m ruff check buglens tests
+	$(PY) -m ruff check buglens tests
 
-smoke:  ## 端到端冒烟（含门禁阻断校验）
-	rm -f $(DB)
-	$(PY) -m buglens demo
-	$(PY) -m buglens stats
-	$(PY) -m buglens list --severity S1
-	$(PY) -m buglens export --format md --out /tmp/buglens-smoke.md
-	@echo "--- 门禁应阻断 ---"
-	-$(PY) -m buglens gate --release 2.4.0
+smoke:  ## 在临时目录运行端到端验收
+	$(PY) scripts/smoke-features.py
+	$(PY) scripts/check-release.py
 
-demo:  ## 生成示例数据
-	$(PY) -m buglens demo --force
+demo:  ## 生成独立示例库，保留已有数据
+	$(PY) -m buglens --db "$(DB)" demo
 
 clean:  ## 清理产物
 	rm -rf __pycache__ */__pycache__ */*/__pycache__ build dist *.egg-info .coverage
-	rm -f $(DB) buglens-*.md buglens-*.csv buglens-*.json buglens-*.html
 
 build:  ## 构建 wheel
 	$(PY) -m pip install --upgrade build

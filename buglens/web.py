@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import http.server
-import socketserver
 import threading
 
 from .db import Store
@@ -20,7 +19,7 @@ def make_handler(store: Store, title: str = "缺陷看板"):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "buglens"
-        protocol_version = "HTTP/1.1"
+        protocol_version = "HTTP/1.0"
 
         def do_GET(self) -> None:  # noqa: N802
             if self.path not in ("/", "/index.html"):
@@ -45,9 +44,8 @@ def make_handler(store: Store, title: str = "缺陷看板"):
 def serve(store: Store, port: int = 8770, title: str = "缺陷看板", open_browser: bool = True):
     """阻塞启动服务。返回 (server, url)，便于测试里 shutdown。"""
     handler = make_handler(store, title=title)
-    socketserver.TCPServer.allow_reuse_address = True
-    httpd = socketserver.TCPServer(("127.0.0.1", port), handler)
-    url = f"http://127.0.0.1:{port}/"
+    httpd = http.server.HTTPServer(("127.0.0.1", port), handler)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     if open_browser:
         try:
             import webbrowser

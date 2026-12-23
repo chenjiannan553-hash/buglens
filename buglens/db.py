@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -80,6 +81,49 @@ CREATE INDEX IF NOT EXISTS idx_check_release ON checklist(release);
 """
 
 
+# Let CLI commands report database errors without importing sqlite3 themselves.
+DatabaseError = sqlite3.Error
+
+
+class OutputError(ValueError):
+    """A report or backup path would damage the source data."""
+
+
+def check_output_path(database: Path, target: Path) -> None:
+    """Protect the active DB, links to it and its SQLite sidecars."""
+    source = database.resolve()
+    dest = target.resolve()
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        protected = Path(str(source) + suffix)
+        if protected == dest or (protected.exists() and dest.exists() and dest.samefile(protected)):
+            raise OutputError("输出路径与数据库或其辅助文件冲突，请换一个文件名")
+
+
+def backup_database(source: Path, target: Path) -> None:
+    """Copy a consistent live database, without creating or migrating the source."""
+    check_output_path(source, target)
+    if not source.is_file():
+        raise FileNotFoundError(f"找不到源数据库 {source}")
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
+        tables = {row[0] for row in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"bugs", "history", "checklist"}.issubset(tables):
+            raise OutputError("源文件缺少 BugLens 数据表")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if any(Path(str(target) + ext).exists() for ext in ("-wal", "-shm", "-journal")):
+            raise OutputError("备份目标存在 SQLite 辅助文件，请换一个文件名")
+        # Reserve a new private file. Never open an existing target in write mode.
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        try:
+            with closing(sqlite3.connect(str(target))) as dst:
+                src.backup(dst)
+                if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise OutputError("备份完整性校验未通过")
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
+
 def default_db_path() -> Path:
     """数据库路径优先级：环境变量 > 当前目录 buglens.db。"""
     env = os.environ.get("BUGLENS_DB")
@@ -132,6 +176,10 @@ class Store:
     # ---------- 缺陷 ----------
 
     def add_bug(self, bug: Bug, actor: str = "", note: str = "") -> int:
+        with self.conn:
+            return self._insert_bug(bug, actor, note)
+
+    def _insert_bug(self, bug: Bug, actor: str, note: str) -> int:
         """写入缺陷并记一条 new 的历史。"""
         ts = now_iso()
         cur = self.conn.execute(
@@ -151,7 +199,6 @@ class Store:
                VALUES (?,?,?,?,?,?)""",
             (bug_id, None, bug.status or "new", actor or bug.reporter, note or "创建", ts),
         )
-        self.conn.commit()
         return bug_id
 
     def get_bug(self, bug_id: int) -> Bug | None:
@@ -285,12 +332,19 @@ class Store:
             for r in rows
         ]
 
-    def check_item(self, check_id: int, done: bool = True) -> bool:
+    def check_item(self, check_id: int, done: bool = True, release: str | None = None) -> bool:
         cur = self.conn.execute(
-            "UPDATE checklist SET done = ? WHERE id = ?", (1 if done else 0, check_id)
+            "UPDATE checklist SET done = ? WHERE id = ? AND (? IS NULL OR release = ?)",
+            (int(done), check_id, release, release)
         )
         self.conn.commit()
         return cur.rowcount > 0
+
+    def gate_inputs(self, release: str) -> tuple[list[Bug], int, int]:
+        """在同一 SQLite 读取快照中取得缺陷和验收进度。"""
+        with self.conn:
+            self.conn.execute("BEGIN")
+            return self.list_bugs(), *self.check_progress(release)
 
     def releases(self) -> list[str]:
         rows = self.conn.execute(
@@ -323,9 +377,10 @@ class Store:
 
     def bulk_insert(self, bugs: Iterable[Bug], actor: str = "import") -> int:
         n = 0
-        for bug in bugs:
-            self.add_bug(bug, actor=actor, note="批量导入")
-            n += 1
+        with self.conn:
+            for bug in bugs:
+                self._insert_bug(bug, actor=actor, note="批量导入")
+                n += 1
         return n
 
     # ---------- 增量能力（只加不删，旧库可直接升级） ----------
@@ -384,6 +439,10 @@ class Store:
         cur = self.conn.execute("DELETE FROM templates WHERE name = ?", (name,))
         self.conn.commit()
         return cur.rowcount > 0
+
+    def has_data(self) -> bool:
+        return any(self.conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                   for table in ("bugs", "history", "checklist", "templates"))
 
     def reset(self) -> None:
         self.conn.executescript(

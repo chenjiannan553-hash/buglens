@@ -6,7 +6,7 @@
 
 - **Capture reproducible bugs.** Validate required fields and flag likely duplicates when a report is submitted.
 - **Track what happened.** Move bugs through explicit states and keep a history of changes.
-- **Check a release in CI.** Evaluate unresolved severity blockers and checklist completion with `buglens gate`.
+- **Check a release in CI.** Evaluate unresolved severity blockers and checklist completion with `buglens gate`; output text, JSON or JUnit XML.
 - **Share results.** Export reports or open the read-only dashboard on localhost.
 
 ## Try it in an isolated database
@@ -34,5 +34,7 @@ Then open http://127.0.0.1:8770. Stop the local server with Ctrl+C. Some CLI out
 ## Use it in your project
 
 From this checkout, run `python3 -m pip install .` to install the `buglens` command. Start with `buglens --help` and `buglens gate --help`.
+
+For a complete release example, JSON/JUnit integration, backups and strict import, see the [English workflow](docs/WORKFLOW.en.md).
 
 See the [command reference](README.md#命令速查), [feature list](docs/FEATURES.md), and [contribution guide](CONTRIBUTING.md). BugLens is distributed under the [MIT License](LICENSE).

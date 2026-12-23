@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "buglens"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Local, zero-dependency Python bug tracker and CI release gate"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -32,3 +32,6 @@ Source = "https://github.com/chenjiannan553-hash/buglens"
 
 [tool.setuptools]
 packages = ["buglens"]
+
+[tool.setuptools.dynamic]
+version = {attr = "buglens.__version__"}

@@ -56,6 +56,10 @@ class TestLengthRules(unittest.TestCase):
 
 
 class TestSemanticRules(unittest.TestCase):
+    def test_status_must_be_known(self):
+        self.assertTrue(validate_bug_dict(dict(GOOD, status="solved")))
+        self.assertEqual(validate_or_raise(dict(GOOD, status=" FIXED "))["status"], "fixed")
+
     def test_invalid_severity_rejected(self):
         errors = validate_bug_dict(dict(GOOD, severity="S9"))
         self.assertTrue(any("严重级别" in e for e in errors))

@@ -96,6 +96,11 @@ class TestGate(unittest.TestCase):
         self.assertTrue(result.passed)
         self.assertEqual(len(result.warnings), 1)
 
+    def test_require_checklist_blocks_only_missing_or_incomplete(self):
+        for done, total, expected in [(0, 0, False), (1, 2, False), (2, 2, True)]:
+            result = evaluate("v1", [], done, total, require_checklist=True)
+            self.assertEqual(result.passed, expected)
+
     def test_pending_verification_is_warning(self):
         bugs = [bug(i, severity="S4", status="fixed", assignee="x") for i in range(8)]
         result = evaluate("2.4.0", bugs, 1, 1)

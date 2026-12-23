@@ -53,7 +53,7 @@ def parse_ids(raw: str | None) -> list[int]:
 
 def select_bugs(store: Any, ids: list[int], **filters: Any) -> list[Bug]:
     """按显式 ID 与筛选条件取交集；两者都没给时抛错，避免误操作全库。"""
-    if not ids and not any(filters.values()):
+    if not ids and not any(value for key, value in filters.items() if key != "sort"):
         raise ValueError("必须指定 --ids，或至少给出一个筛选条件")
     candidates = store.list_bugs(**filters)
     if not ids:
