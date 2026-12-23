@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from .models import FIELD_LABELS, REQUIRED_FIELDS, SEVERITIES
+from .models import FIELD_LABELS, REQUIRED_FIELDS, SEVERITIES, STATUSES
 
 #: 每个字段的最小有效长度。太短视为敷衍填写。
 MIN_LENGTH = {
@@ -68,6 +68,10 @@ def validate_bug_dict(data: dict) -> list[str]:
     severity = str(data.get("severity", "")).strip().upper()
     if severity and severity not in SEVERITIES:
         errors.append(f"严重级别 '{severity}' 非法，可选：{', '.join(SEVERITIES)}")
+
+    status = str(data.get("status") or "").strip().lower()
+    if status and status not in STATUSES:
+        errors.append(f"状态 '{status}' 非法，可选：{', '.join(STATUSES)}")
 
     lines = _step_lines(data.get("steps", ""))
     if lines and len(lines) < MIN_STEPS_LINES:

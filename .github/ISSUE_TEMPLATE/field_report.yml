@@ -1,0 +1,32 @@
+name: 使用反馈 / Field report
+description: 分享一次实际使用经历，帮助改进工作流程。Share a workflow you have tried.
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容会公开。请使用匿名示例，切勿上传数据库、内部链接、账号或令牌。
+        This issue will be public. Use anonymous examples and omit databases, private links and credentials.
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: 使用场景 / Workflow
+      options:
+        - 发布门禁 / Release checks
+        - 缺陷管理或看板 / Triage or dashboard
+        - 数据迁移与备份 / Import or backup
+        - 文档与首次使用 / Getting started
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 你尝试了什么，结果如何？ / What did you try and what happened?
+      description: 一两句话即可。A short description is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: 哪一步最需要改进？ / Which step could be easier?

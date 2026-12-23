@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "buglens"
-version = "1.0.0"
+dynamic = ["version"]
 description = "零依赖的缺陷跟踪与发布验收 CLI：强校验录入、状态机、查重、发布门禁、本地看板"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -30,3 +30,6 @@ Documentation = "https://github.com/"
 
 [tool.setuptools]
 packages = ["buglens"]
+
+[tool.setuptools.dynamic]
+version = {attr = "buglens.__version__"}

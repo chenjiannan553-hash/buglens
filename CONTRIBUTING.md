@@ -1,5 +1,15 @@
 # 贡献指南
 
+[Contribution notes in English](docs/WORKFLOW.en.md#contributing)
+
+## 第一次参与
+
+想先试用的话，可以运行 `python3 scripts/check-release.py`，再对照 [使用手册](docs/USAGE.md) 查看各条规则。发现命令或示例让人困惑时，欢迎说明卡在哪一步、原本想看到什么以及实际发生了什么。
+
+- 发现缺陷时，请附最小复现步骤和实际退出码。可用 `examples/sample.csv` 代替内部数据。
+- 有真实项目的使用经验时，欢迎[反馈工作流程](https://github.com/chenjiannan553-hash/buglens/issues/new?template=field_report.yml)。不要求公开公司、项目名或使用量。
+- 提交改动时，尽量让一个 PR 解决一个问题。修复错误时先补一个在原版本会失败的用例，再说明修复前后差异。
+
 ## 环境
 
 ```bash
@@ -9,7 +19,7 @@ cd buglens
 python3 -m unittest discover -s tests -t . -v
 ```
 
-不需要创建虚拟环境，也不装任何依赖。
+运行和测试只依赖 Python 标准库。静态检查单独使用 Ruff。
 
 ## 改动前先看这几条
 
@@ -38,9 +48,8 @@ python3 -m compileall -q buglens
 pip install ruff==0.8.4 && ruff check buglens tests
 
 # 4. 手动冒烟
-python3 -m buglens demo --force
-python3 -m buglens stats
-python3 -m buglens gate --release 2.4.0   # 应返回 1
+python3 scripts/check-release.py
+python3 scripts/smoke-features.py
 ```
 
 ## 提交信息
@@ -76,11 +85,11 @@ refactor(table): 抽出 display_width
 
 ## 报告问题
 
-用 issue 模板，请带上：
+用 issue 模板，请去除令牌、账号、真实业务数据和内网地址，然后提供以下信息。
 
 - 操作系统与 Python 版本
 - 完整命令
 - 实际输出
 - 期望输出
 
-一句话"用不了"没法排查。
+请勿上传包含真实数据的数据库或完整报告。

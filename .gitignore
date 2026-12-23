@@ -5,6 +5,7 @@
 *.db-shm
 buglens-*.csv
 buglens-*.json
+buglens-*.jsonl
 buglens-*.md
 buglens-*.html
 export/
