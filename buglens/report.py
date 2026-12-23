@@ -9,10 +9,10 @@
 from __future__ import annotations
 
 import csv
-import html
 import io
 from pathlib import Path
 
+from .dashboard import to_html as to_html
 from .models import SEVERITIES, STATUS_LABELS, Bug
 from .stats import Summary
 
@@ -90,91 +90,6 @@ def to_markdown(bugs: list[Bug], summary: Summary | None = None, title: str = "�
 
 def _md(text: str) -> str:
     return str(text).replace("\n", "<br>").replace("|", "\\|")
-
-
-CSS = """
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#e5e5e5;--s1:#c0392b;--s2:#d97706;
---s3:#2563eb;--s4:#6b7280;--card:#fafafa}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);
-font:14px/1.6 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
-.wrap{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:22px;margin:0 0 4px}
-.sub{color:var(--muted);font-size:13px;margin-bottom:24px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:28px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
-.card .k{color:var(--muted);font-size:12px}
-.card .v{font-size:24px;font-weight:600;margin-top:4px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-weight:500;font-size:12px;
-text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid #ccc}
-tr:hover td{background:#fcfcfc}
-.sev{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;
-font-weight:600;color:#fff}
-.sev-S1{background:var(--s1)}.sev-S2{background:var(--s2)}
-.sev-S3{background:var(--s3)}.sev-S4{background:var(--s4)}
-.st{font-size:12px;color:var(--muted)}
-.tag{display:inline-block;background:#f0f0f0;border-radius:4px;padding:0 6px;
-font-size:11px;color:#555;margin-right:4px}
-.empty{color:var(--muted);padding:40px 0;text-align:center}
-"""
-
-
-def to_html(bugs: list[Bug], summary: Summary | None = None, title: str = "缺陷看板") -> str:
-    """单文件 HTML 看板，不依赖任何外部资源（离线可看）。"""
-    rows = []
-    for bug in bugs:
-        tags = "".join(f'<span class="tag">{html.escape(t)}</span>' for t in bug.tag_list)
-        rows.append(
-            "<tr>"
-            f"<td>#{bug.id}</td>"
-            f'<td><span class="sev sev-{html.escape(bug.severity)}">{html.escape(bug.severity)}</span></td>'
-            f"<td>{html.escape(bug.title)}</td>"
-            f"<td>{html.escape(bug.module)}</td>"
-            f'<td class="st">{html.escape(STATUS_LABELS.get(bug.status, bug.status))}</td>'
-            f"<td>{html.escape(bug.assignee or '—')}</td>"
-            f"<td>{tags}</td>"
-            "</tr>"
-        )
-    body_rows = "\n".join(rows) or '<tr><td colspan="7" class="empty">暂无缺陷数据</td></tr>'
-
-    cards = ""
-    if summary:
-        cards = f"""
-<div class="cards">
-  <div class="card"><div class="k">总缺陷</div><div class="v">{summary.total}</div></div>
-  <div class="card"><div class="k">未闭环</div><div class="v">{summary.open_count}</div></div>
-  <div class="card"><div class="k">S1 未闭环</div><div class="v">{summary.open_s1}</div></div>
-  <div class="card"><div class="k">未指派</div><div class="v">{summary.unassigned}</div></div>
-  <div class="card"><div class="k">平均滞留（天）</div><div class="v">{summary.avg_age_days}</div></div>
-</div>"""
-
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>{CSS}</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>{html.escape(title)}</h1>
-  <div class="sub">由 buglens 生成 · 共 {len(bugs)} 条记录</div>
-  {cards}
-  <table>
-    <thead>
-      <tr><th>ID</th><th>级别</th><th>标题</th><th>模块</th><th>状态</th><th>处理人</th><th>标签</th></tr>
-    </thead>
-    <tbody>
-{body_rows}
-    </tbody>
-  </table>
-</div>
-</body>
-</html>
-"""
 
 
 def write(path: str | Path, content: str, bom: bool = False) -> Path:

@@ -2,7 +2,7 @@
 
 子命令一览（`buglens --help` 可见）：
   init / add / list / show / set / assign / search / stats
-  dedupe / gate / check / export / import / serve / demo / rm / config
+  dedupe / gate / check / export / import / serve / demo / rm / config / backup
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .db import Store, default_db_path
+from .db import DatabaseError, OutputError, Store, backup_database, check_output_path, default_db_path
 from .dedupe import DEFAULT_THRESHOLD, duplicate_groups, find_similar
 from .demo import demo_bugs, demo_checks
 from .extras import (
@@ -36,7 +36,7 @@ from .extras import (
     use_template,
     validate_all,
 )
-from .gate import evaluate, render as render_gate
+from .gate import evaluate, render as render_gate, render_json, render_junit
 from .importer import dump_json, load
 from .models import (
     SEVERITIES,
@@ -110,6 +110,13 @@ def bug_table(bugs: list[Bug], limit: int = 40) -> str:
 
 
 # ---------------------------------------------------------------- 子命令实现
+
+
+def cmd_backup(args) -> int:
+    source = Path(args.db) if args.db else default_db_path()
+    backup_database(source, Path(args.out))
+    ok(f"备份已创建并校验：{args.out}")
+    return 0
 
 
 def cmd_init(args) -> int:
@@ -352,20 +359,37 @@ def cmd_dedupe(args) -> int:
 
 
 def cmd_gate(args) -> int:
-    store = Store(args.db)
-    bugs = store.list_bugs()
-    done, total = store.check_progress(args.release)
-    result = evaluate(args.release, bugs, done, total, max_s2=args.max_s2)
-    out(render_gate(result))
-    store.close()
+    if not args.release.strip() or args.max_s2 < 0:
+        err("版本号不能为空，--max-s2 不能为负数")
+        return 2
+    with Store(args.db) as store:
+        if args.report:
+            check_output_path(store.path, Path(args.report))
+        bugs, done, total = store.gate_inputs(args.release)
+    result = evaluate(args.release, bugs, done, total, max_s2=args.max_s2,
+                      require_checklist=args.require_checklist)
+    renderer = {"text": render_gate, "json": render_json, "junit": render_junit}[args.format]
+    report = renderer(result)
     if args.report:
-        path = Path(args.report)
-        path.write_text(render_gate(result), encoding="utf-8")
-        out(f"\n门禁报告已写入 {path}")
+        write(args.report, report)
+    out(report)
+    if args.report and args.format == "text":
+        out(f"门禁报告已写入 {args.report}")
     return 0 if result.passed else 1
 
 
 def cmd_check(args) -> int:
+    if args.release is not None and not args.release.strip():
+        err("版本号不能为空")
+        return 2
+    if args.action == "add" and not (args.item or "").strip():
+        err("check add 需要非空的 --item")
+        return 2
+    if args.action in ("done", "undo") and args.id is None:
+        err("请用 --id 指定验收条目")
+        return 2
+    requested_release = args.release
+    args.release = args.release or "default"
     store = Store(args.db)
     if args.action == "add":
         cid = store.add_check(args.release, args.item, owner=args.owner or "")
@@ -384,17 +408,17 @@ def cmd_check(args) -> int:
         done, total = store.check_progress(args.release)
         out(f"\n进度：{done}/{total}")
     elif args.action == "done":
-        if store.check_item(args.id, done=True):
+        if store.check_item(args.id, done=True, release=requested_release):
             ok(f"清单 #{args.id} 标记为完成")
         else:
-            err(f"清单 #{args.id} 不存在")
+            err(f"清单 #{args.id} 不存在或版本不符")
             store.close()
             return 1
     elif args.action == "undo":
-        if store.check_item(args.id, done=False):
+        if store.check_item(args.id, done=False, release=requested_release):
             ok(f"清单 #{args.id} 取消完成")
         else:
-            err(f"清单 #{args.id} 不存在")
+            err(f"清单 #{args.id} 不存在或版本不符")
             store.close()
             return 1
     elif args.action == "import":
@@ -435,16 +459,14 @@ def cmd_check(args) -> int:
 
 
 def cmd_export(args) -> int:
-    store = Store(args.db)
-    bugs = store.list_bugs(status=args.status, severity=args.severity)
+    fmt = args.format
+    path = Path(args.out) if args.out else Path.cwd() / f"buglens-{utc_stamp()}.{fmt}"
+    with Store(args.db) as store:
+        check_output_path(store.path, path)
+        bugs = store.list_bugs(**_filters_from(args))
     if not bugs:
         out("没有可导出的缺陷。")
-        store.close()
         return 0
-    stamp = utc_stamp()
-    fmt = args.format
-    default_name = f"buglens-{stamp}.{fmt}"
-    path = Path(args.out) if args.out else Path.cwd() / default_name
 
     if fmt == "csv":
         write(path, to_csv(bugs), bom=True)
@@ -459,10 +481,8 @@ def cmd_export(args) -> int:
         write(path, "\n".join(lines) + "\n")
     else:
         err(f"未知格式 {fmt}")
-        store.close()
         return 2
     ok(f"已导出 {len(bugs)} 条到 {path}")
-    store.close()
     return 0
 
 
@@ -475,11 +495,15 @@ def cmd_import(args) -> int:
 
     out(f"解析完成：共 {rep.total} 行，通过 {rep.imported}，退回 {rep.skipped}")
     if rep.errors:
-        warn("以下行被退回（不影响其他行入库）：")
+        warn("以下行被退回：")
         for lineno, msg in rep.errors[:20]:
             out(f"  第 {lineno} 行：{msg}")
         if len(rep.errors) > 20:
             out(f"  …… 另有 {len(rep.errors) - 20} 条")
+
+    if args.strict and not rep.ok:
+        err("严格导入失败，整批未写入数据库。")
+        return 2
 
     if args.dry_run:
         out("\n[dry-run] 未写入数据库。去掉 --dry-run 执行正式导入。")
@@ -489,10 +513,9 @@ def cmd_import(args) -> int:
         err("没有任何合法数据，导入中止。")
         return 2
 
-    store = Store(args.db)
-    n = store.bulk_insert(bugs)
+    with Store(args.db) as store:
+        n = store.bulk_insert(bugs)
     ok(f"已导入 {n} 条缺陷")
-    store.close()
     return 0
 
 
@@ -518,8 +541,8 @@ def cmd_serve(args) -> int:
 
 def cmd_demo(args) -> int:
     store = Store(args.db)
-    if store.list_bugs() and not args.force:
-        err("数据库里已有数据。确认要覆盖请加 --force（会清空现有缺陷与清单）。")
+    if not args.force and store.has_data():
+        err("数据库里已有数据。确认要覆盖请加 --force（会清空缺陷、历史、清单与模板）。")
         store.close()
         return 1
     store.reset()
@@ -580,7 +603,7 @@ STANDARD_CHECKS = (
 
 
 def _filters_from(args) -> dict:
-    """把 list / bulk 共用的筛选参数收集成 list_bugs 的关键字参数。"""
+    """把 list / export / bulk 共用的筛选参数收集成 list_bugs 的关键字参数。"""
     return dict(
         status=args.status, severity=args.severity, module=args.module,
         assignee=args.assignee, tag=args.tag, keyword=args.keyword,
@@ -591,6 +614,15 @@ def _filters_from(args) -> dict:
 
 
 def cmd_bulk(args) -> int:
+    if args.action in ("tag", "untag") and not (args.name or "").strip():
+        err("请用 --name 指定标签")
+        return 2
+    if args.action in ("set-status", "assign") and not (args.to or "").strip():
+        err("请用 --to 指定目标")
+        return 2
+    if args.action == "set-status" and args.to not in STATUSES:
+        err("未知目标状态")
+        return 2
     try:
         ids = parse_ids(args.ids)
     except ValueError as exc:
@@ -632,40 +664,33 @@ def cmd_bulk(args) -> int:
 
 
 def cmd_report(args) -> int:
-    store = Store(args.db)
-    bugs = store.list_bugs()
-    rows: list[list[str]] = []
-    hits: list = []
+    with Store(args.db) as store:
+        bugs = store.list_bugs()
+    hits = []
     if args.kind in ("module", "assignee", "reporter"):
+        header = [args.kind, "数量", "占比"]
         rows = [[name, str(n), bar(n, len(bugs))] for name, n in group_counts(bugs, args.kind)]
-        out(render_table([args.kind, "数量", "占比"], rows))
     elif args.kind == "aging":
+        header = ["滞留区间", "未闭环数"]
         rows = [[label, str(n)] for label, n in aging_buckets(bugs)]
-        out(render_table(["滞留区间", "未闭环数"], rows))
     elif args.kind == "trend":
-        data = daily_trend(bugs, days=args.days)
-        out(render_table(["日期", "新增", "闭环"],
-                         [[d, str(a), str(c)] for d, a, c in data]))
+        header = ["日期", "新增", "闭环"]
+        rows = [[d, str(a), str(c)] for d, a, c in daily_trend(bugs, days=args.days)]
     elif args.kind == "sla":
+        header = ["ID", "级别", "标题", "滞留小时"]
         hits = sla_breaches(bugs, args.hours)
-        if not hits:
-            out(f"没有超过 {args.hours} 小时的未闭环缺陷。")
-        else:
-            out(render_table(["ID", "级别", "标题", "滞留小时"],
-                             [[f"#{b.id}", b.severity, truncate(b.title, 36), f"{h:.1f}"]
-                              for b, h in hits]))
+        rows = [[f"#{b.id}", b.severity, truncate(b.title, 36), f"{h:.1f}"] for b, h in hits]
     else:
         err(f"未知报表 {args.kind}")
-        store.close()
         return 2
     if args.json:
-        payload = {
-            "kind": args.kind, "total": len(bugs),
-            "rows": rows if args.kind in ("module", "assignee", "reporter", "aging", "trend")
-            else [{"id": b.id, "hours": round(h, 2)} for b, h in hits],
-        }
-        out(json.dumps(payload, ensure_ascii=False, indent=2))
-    store.close()
+        data = [{"id": b.id, "hours": round(h, 2)} for b, h in hits] if args.kind == "sla" else rows
+        out(json.dumps({"kind": args.kind, "total": len(bugs), "rows": data},
+                       ensure_ascii=False, indent=2))
+    elif args.kind == "sla" and not rows:
+        out(f"没有超过 {args.hours} 小时的未闭环缺陷。")
+    else:
+        out(render_table(header, rows))
     return 0
 
 
@@ -787,7 +812,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     def add_filters(parser: argparse.ArgumentParser) -> None:
-        """list / bulk 共用的筛选条件。"""
+        """list / export / bulk 共用的筛选条件。"""
         parser.add_argument("--status", choices=list(STATUSES))
         parser.add_argument("--severity", choices=list(SEVERITIES))
         parser.add_argument("--module")
@@ -801,6 +826,10 @@ def build_parser() -> argparse.ArgumentParser:
         state.add_argument("--open-only", action="store_true", help="只看未闭环")
         state.add_argument("--closed-only", action="store_true", help="只看已闭环")
         parser.add_argument("--sort", choices=["severity", "created", "updated", "title", "id"])
+
+    sp = sub.add_parser("backup", help="创建包含清单、历史与模板的完整数据库备份")
+    sp.add_argument("--out", required=True, help="新文件路径，不覆盖已有文件")
+    sp.set_defaults(func=cmd_backup)
 
     sp = sub.add_parser("init", help="初始化数据库")
     sp.set_defaults(func=cmd_init)
@@ -859,13 +888,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gate", help="发布门禁评估（不通过退出码 1）")
     sp.add_argument("--release", required=True, help="版本号，如 2.4.0")
     sp.add_argument("--max-s2", type=int, default=3, help="允许的未闭环 S2 上限")
-    sp.add_argument("--report", help="把门禁结论写成文件")
+    sp.add_argument("--require-checklist", action="store_true", help="缺少验收清单时阻断发布")
+    sp.add_argument("--format", choices=["text", "json", "junit"], default="text")
+    sp.add_argument("--report", help="以指定格式保存门禁结论")
     sp.set_defaults(func=cmd_gate)
 
     sp = sub.add_parser("check", help="验收清单管理")
     sp.add_argument("action", choices=["add", "list", "done", "undo",
                                         "import", "progress", "template"])
-    sp.add_argument("--release", default="default")
+    sp.add_argument("--release", help="清单版本，done/undo 指定时校验所属版本")
     sp.add_argument("--item")
     sp.add_argument("--owner")
     sp.add_argument("--id", type=int)
@@ -875,14 +906,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("export", help="导出报告")
     sp.add_argument("--format", choices=["md", "csv", "html", "json", "jsonl"], default="md")
     sp.add_argument("--out")
-    sp.add_argument("--status")
-    sp.add_argument("--severity")
+    add_filters(sp)
     sp.add_argument("--title", default="缺陷报告")
     sp.set_defaults(func=cmd_export)
 
-    sp = sub.add_parser("import", help="从 CSV/JSON 导入")
+    sp = sub.add_parser("import", help="从 CSV/TSV/JSON/JSONL 导入")
     sp.add_argument("file")
     sp.add_argument("--dry-run", action="store_true", help="只校验不写库")
+    sp.add_argument("--strict", action="store_true", help="任一行校验失败则整批不写入")
     sp.set_defaults(func=cmd_import)
 
     sp = sub.add_parser("serve", help="启动本地只读看板")
@@ -924,7 +955,7 @@ def build_parser() -> argparse.ArgumentParser:
                                       "aging", "trend", "sla"])
     sp.add_argument("--days", type=int, default=14, help="trend 的天数")
     sp.add_argument("--hours", type=float, default=72.0, help="sla 阈值（小时）")
-    sp.add_argument("--json", action="store_true", help="附带机器可读输出")
+    sp.add_argument("--json", action="store_true", help="仅输出 JSON")
     sp.set_defaults(func=cmd_report)
 
     sp = sub.add_parser("audit", help="审计：校验 / 孤儿 / 查重 / 流转日志")
@@ -964,6 +995,9 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args) or 0)
     except BrokenPipeError:
         return 0
+    except (OSError, DatabaseError, OutputError) as exc:
+        err(str(exc))
+        return 2
     except KeyboardInterrupt:
         out("\n已中断。")
         return 130

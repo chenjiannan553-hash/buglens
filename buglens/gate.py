@@ -10,7 +10,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from xml.etree import ElementTree as ET
 
 from .models import Bug
 from .stats import OPEN_STATUSES
@@ -24,6 +27,8 @@ class GateCheck:
     passed: bool
     detail: str
     blocking: bool = True
+    rule: str = ""
+    bug_ids: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -53,6 +58,7 @@ def evaluate(
     checks_total: int,
     max_s2: int = 3,
     max_unassigned: int = 0,
+    require_checklist: bool = False,
 ) -> GateResult:
     """按既定规则评估，返回逐条结论。"""
     result = GateResult(release=release)
@@ -62,6 +68,8 @@ def evaluate(
     s1 = [b for b in open_bugs if b.severity == "S1"]
     result.checks.append(
         GateCheck(
+            rule="open_s1",
+            bug_ids=[b.id for b in s1 if b.id is not None],
             name="S1 清零",
             passed=not s1,
             detail="无未闭环 S1" if not s1 else
@@ -73,6 +81,8 @@ def evaluate(
     s2 = [b for b in open_bugs if b.severity == "S2"]
     result.checks.append(
         GateCheck(
+            rule="open_s2",
+            bug_ids=[b.id for b in s2 if b.id is not None],
             name=f"S2 不超过 {max_s2} 条",
             passed=len(s2) <= max_s2,
             detail=f"当前未闭环 S2 {len(s2)} 条",
@@ -80,9 +90,11 @@ def evaluate(
     )
 
     # 规则 3：高级别必须有责任人
-    unassigned = [b for b in open_bugs if not b.assignee and b.severity in ("S1", "S2")]
+    unassigned = [b for b in open_bugs if not b.assignee.strip() and b.severity in ("S1", "S2")]
     result.checks.append(
         GateCheck(
+            rule="unassigned",
+            bug_ids=[b.id for b in unassigned if b.id is not None],
             name="高级别已指派",
             passed=len(unassigned) <= max_unassigned,
             detail="全部有责任人" if not unassigned else
@@ -94,6 +106,7 @@ def evaluate(
     if checks_total > 0:
         result.checks.append(
             GateCheck(
+                rule="checklist",
                 name="验收清单完成",
                 passed=checks_done == checks_total,
                 detail=f"已完成 {checks_done}/{checks_total}",
@@ -102,10 +115,11 @@ def evaluate(
     else:
         result.checks.append(
             GateCheck(
+                rule="checklist",
                 name="验收清单存在",
                 passed=False,
                 detail="该版本没有任何验收清单条目，无法证明验收动作发生过",
-                blocking=False,
+                blocking=require_checklist,
             )
         )
 
@@ -113,6 +127,8 @@ def evaluate(
     pending = [b for b in open_bugs if b.status == "fixed"]
     result.checks.append(
         GateCheck(
+            rule="pending_verification",
+            bug_ids=[b.id for b in pending if b.id is not None],
             name="待验证不堆积",
             passed=len(pending) <= 5,
             detail=f"{len(pending)} 条待验证",
@@ -136,3 +152,31 @@ def render(result: GateResult) -> str:
         lines.append(f"结论：阻断发布。{len(result.blockers)} 项未通过："
                      + "、".join(c.name for c in result.blockers))
     return "\n".join(lines)
+
+
+def render_json(result: GateResult) -> str:
+    """Stable rule keys let CI clients ignore translated labels."""
+    return json.dumps({
+        "release": result.release,
+        "passed": result.passed,
+        "blockers": [c.rule for c in result.blockers],
+        "warnings": [c.rule for c in result.warnings],
+        "checks": [asdict(check) for check in result.checks],
+    }, ensure_ascii=False, indent=2)
+
+
+def render_junit(result: GateResult) -> str:
+    """One test per rule. Preserve warnings without failing the suite."""
+    # XML 1.0 disallows most control characters even in escaped attributes.
+    release = re.sub(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "�", result.release)
+    suite = ET.Element("testsuite", name=f"BugLens {release}",
+                       tests=str(len(result.checks)), failures=str(len(result.blockers)),
+                       skipped=str(len(result.warnings)), errors="0")
+    for check in result.checks:
+        case = ET.SubElement(suite, "testcase", classname="buglens.gate", name=check.rule)
+        if not check.passed:
+            tag = "failure" if check.blocking else "skipped"
+            ET.SubElement(case, tag, message=check.name).text = check.detail
+        else:
+            ET.SubElement(case, "system-out").text = check.detail
+    return ET.tostring(suite, encoding="unicode")
