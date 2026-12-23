@@ -154,16 +154,27 @@ buglens gate --release 2.4.0 --max-s2 1        # 更严格
 buglens gate --release 2.4.0 --report gate.txt # 落盘存档
 ```
 
-### 挂 CI
+### 在 CI 中检查发布
+
+运行 `python3 scripts/check-release.py` 可以在临时库里验证两种报告和三次判定，不需要联网。实际流水线需要先准备正确的数据库快照。以下示例假定已检出 BugLens 源码，并把当前发布的数据库放在运行器的私有临时目录。
 
 ```yaml
-- name: 发布门禁
+- name: Check release readiness
+  env:
+    RELEASE: ${{ github.ref_name }}
+    BUGLENS_DB: ${{ runner.temp }}/release.db
+  shell: bash
   run: |
-    pip install .
-    buglens gate --release ${{ github.ref_name }}
+    test -s "$BUGLENS_DB"
+    python -m buglens gate --release "$RELEASE" --require-checklist \
+      --format junit --report export/gate.xml
 ```
 
-退出码非 0 会让 pipeline 变红。
+`--release` 选择验收清单，所有版本共用当前库的缺陷。项目需要隔离缺陷时，请分库运行。数据库不存在时常规命令会初始化空库，因此 CI 应先确认数据已就绪。
+
+- `--format text` 是默认格式。`--format json` 输出 `passed`、`blockers`、`warnings` 和 `checks`。每条规则有稳定的 `rule` 标识及相关的 `bug_ids`。
+- `--format junit` 将每条规则映射为一个测试用例。阻断项标记为 `failure`，非阻断警告标记为 `skipped`。
+- `--report` 将相同格式写入文件。机器格式的标准输出可直接解析。门禁通过返回 0，阻断返回 1，非法参数或报告写入错误返回 2。
 
 ### 挂 pre-push
 
@@ -176,10 +187,10 @@ buglens gate --release 2.4.0 --report gate.txt # 落盘存档
 | S1 清零 | 未闭环 S1 数为 0 | 是 | 不可关闭，硬规则 |
 | S2 上限 | 未闭环 S2 ≤ 3 | 是 | `--max-s2 N` |
 | 高级别已指派 | 无 S1/S2 缺 assignee | 是 | 先 `assign` |
-| 验收清单 | 清单非空且全勾 | 是 | `check add` / `check done` |
+| 验收清单 | 有清单时必须全部完成 | 是 | `check add` / `check done` |
 | 待验证不堆积 | fixed 状态 ≤ 5 | 否 | 会 WARN 但不阻断 |
 
-刻意做了区分：**"清单为空"只给 WARN 而不是 FAIL**。理由是没有清单不代表验收没做，强阻断会逼着人为了过关而随手勾选，那才是真正的风险。
+空清单默认只产生警告。开启 `--require-checklist` 后，空清单会阻断，适合要求留存验收证据的项目。待验证堆积仍然只提示。
 
 ---
 
@@ -199,6 +210,8 @@ buglens check done --release 2.4.0 --id 1
 buglens check undo --release 2.4.0 --id 1   # 勾错了撤回
 ```
 
+用 `check done` 或 `check undo` 时，显式指定的版本必须匹配条目所属版本。省略版本时可直接按全局编号操作。
+
 清单与门禁联动：`2.4.0` 的清单没勾完，`gate --release 2.4.0` 就不可能通过。
 
 ---
@@ -217,7 +230,7 @@ buglens import 缺陷列表.csv --dry-run
 
 ```console
 解析完成：共 42 行，通过 39，退回 3
-[!] 以下行被退回（不影响其他行入库）：
+[!] 以下行被退回：
   第 7 行：缺少必填字段：复现环境（env）
   第 19 行：复现步骤只有 1 步，至少需要 2 步
   第 33 行：实际结果与期望结果完全相同，无法判定为缺陷
@@ -233,6 +246,20 @@ buglens import 缺陷列表.csv
 
 **坏行隔离**：一行不合规不会导致整批失败，但会被明确列出。
 
+### 严格导入与筛选导出
+
+```bash
+buglens import data.tsv --strict --dry-run
+buglens import data.tsv --strict
+buglens export --open-only --module 账号 --sort updated --format jsonl --out export/open.jsonl
+buglens --db transfer.db import export/open.jsonl --strict
+buglens report trend --days 7 --json
+```
+
+CSV 用逗号、TSV 用制表符，字段内换行可以加双引号。JSON 接受数组或含 `bugs` 数组的对象。JSONL 每个非空行放一条对象，错误保留物理行号。未知状态会被退回。默认导入有效行，`--strict` 在任一条记录校验失败时返回 2，整批不写入。批量入库过程中若发生异常，整次写入回滚。
+
+`export` 支持 `list` 的条件和排序。无匹配时不会写文件，自动化任务应使用新的输出路径。`report --json` 仅输出 JSON，趋势报表中的每一行为日期、新增数和闭环数。
+
 ### 导出格式对比
 
 | 格式 | 用途 | 特点 |
@@ -240,9 +267,22 @@ buglens import 缺陷列表.csv
 | `md` | 贴周报、PR、Issue | 含概览表、明细表、S1 专章 |
 | `csv` | 给 Excel 继续加工 | 带 UTF-8 BOM，Excel 直接双击不乱码 |
 | `html` | 发给别人看 | 单文件，样式内联，离线可开 |
-| `json` | 程序消费、备份 | 保留中文不转义，`{"bugs": [...]}` |
+| `jsonl` | 按行交换 | 每行一条缺陷 |
+| `json` | 程序消费 | 保留中文不转义，`{"bugs": [...]}` |
 
 ---
+
+## 8.1 完整备份与恢复验证
+
+```bash
+buglens backup --out export/before-upgrade.db
+buglens --db export/before-upgrade.db stats
+buglens --db export/before-upgrade.db check list --release 2.4.0
+```
+
+备份使用 SQLite 在线备份接口。源库只读，副本经过 `quick_check` 校验。目标必须是新文件。缺陷编号、时间、历史、验收清单和模板都保留。要从备份继续工作，先复制到新路径，再用 `--db` 指向工作副本。备份可能包含敏感数据，请妥善保管。
+
+导入会创建新的记录和历史，重复导入会追加数据。需要完整恢复时请使用数据库备份。
 
 ## 9. 本地看板
 
@@ -252,6 +292,8 @@ buglens serve --port 9000 --no-browser
 ```
 
 只监听 `127.0.0.1`，不对外暴露。页面每次请求实时读库，改数据刷新即见。
+
+点击顶部指标可切换全部、未闭环、未闭环 S1 和未指派的未闭环记录。搜索框匹配表格文本，可叠加级别、状态和模块筛选。顶部统计保持全量，底部显示匹配数。“重置”清除全部条件。导出的 HTML 也可离线筛选。分享前先用导出参数限定范围，浏览器中隐藏的行仍在文件里。
 
 ---
 
@@ -271,7 +313,7 @@ buglens serve --port 9000 --no-browser
 A: 就一个 `buglens.db` 文件，在当前目录。全程不联网。
 
 **Q: 想换机器怎么办？**
-A: `cp buglens.db` 到新机器即可，或 `export --format json` 导出后 `import`。
+A: 使用 `buglens backup --out export/move.db` 创建快照，将副本拷贝到新机器，再用 `--db` 指定路径。
 
 **Q: 状态改错了能撤回吗？**
 A: 不能直接改历史，但可以走合法路径回去。比如误关了，先 `set N reopened` 再继续。审计记录会保留每一次动作——**痕迹不可篡改是刻意设计**。

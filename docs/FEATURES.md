@@ -1,7 +1,7 @@
 # 30 条增量能力清单
 
 > 逐条可核对。验收脚本：`python scripts/smoke-features.py`（30/30）
-> 单元测试：`python -m unittest discover -s tests -t .`（150 个）
+> 单元测试：`python -m unittest discover -s tests -t .`
 >
 > **兼容性约束（刻意不做系统级重构）**
 > 这个仓库正被 dsh Super Agent 消费，重构会迫使它重新配置。因此本批能力：
@@ -88,7 +88,7 @@
 
 ---
 
-## 验收记录
+## 1.1.0 发布时的验收记录
 
 | 项 | 结果 |
 |---|---|
