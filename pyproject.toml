@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "buglens"
 dynamic = ["version"]
-description = "零依赖的缺陷跟踪与发布验收 CLI：强校验录入、状态机、查重、发布门禁、本地看板"
+description = "Local, zero-dependency Python bug tracker and CI release gate"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -25,8 +25,10 @@ dependencies = []
 buglens = "buglens.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/"
-Documentation = "https://github.com/"
+Homepage = "https://github.com/chenjiannan553-hash/buglens"
+Documentation = "https://github.com/chenjiannan553-hash/buglens/blob/main/README.en.md"
+Issues = "https://github.com/chenjiannan553-hash/buglens/issues"
+Source = "https://github.com/chenjiannan553-hash/buglens"
 
 [tool.setuptools]
 packages = ["buglens"]
