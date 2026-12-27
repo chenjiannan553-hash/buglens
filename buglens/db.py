@@ -153,14 +153,49 @@ def date_bound(value: str, end: bool = False) -> str:
 class Store:
     """所有读写都走这里，CLI 层不直接碰 sqlite。"""
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(self, path: str | Path | None = None, *, read_only: bool = False) -> None:
         self.path = Path(path) if path else default_db_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.path))
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        if read_only:
+            # SQLite itself enforces no creation, even if the file disappears
+            # between path resolution and opening. URI-encode special characters.
+            try:
+                self.conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+            except DatabaseError as exc:
+                raise OutputError(f"无法只读打开现有数据库 {self.path}: {exc}") from exc
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(str(self.path))
+        try:
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+            if read_only:
+                self._validate_existing_schema()
+            else:
+                self.conn.executescript(SCHEMA)
+                self.conn.commit()
+        except BaseException:
+            self.conn.close()
+            raise
+
+    def _validate_existing_schema(self) -> None:
+        """Require the core schema without creating tables or migrating a snapshot."""
+        required = {
+            "bugs": set("id title module severity status reporter env steps actual expected "
+                        "assignee tags created_at updated_at".split()),
+            "history": set("id bug_id from_status to_status actor note at".split()),
+            "checklist": set("id release item done owner created_at".split()),
+        }
+        try:
+            tables = {row[0] for row in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )}
+            for table, columns in required.items():
+                if table not in tables or not columns.issubset(
+                    row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")
+                ):
+                    raise OutputError(f"数据库 {self.path} 缺少完整的 BugLens {table} 表")
+        except DatabaseError as exc:
+            raise OutputError(f"无法读取现有数据库 {self.path}: {exc}") from exc
 
     # ---------- 生命周期 ----------
 

@@ -362,7 +362,7 @@ def cmd_gate(args) -> int:
     if not args.release.strip() or args.max_s2 < 0:
         err("版本号不能为空，--max-s2 不能为负数")
         return 2
-    with Store(args.db) as store:
+    with Store(args.db, read_only=args.require_existing_db) as store:
         if args.report:
             check_output_path(store.path, Path(args.report))
         bugs, done, total = store.gate_inputs(args.release)
@@ -889,6 +889,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--release", required=True, help="版本号，如 2.4.0")
     sp.add_argument("--max-s2", type=int, default=3, help="允许的未闭环 S2 上限")
     sp.add_argument("--require-checklist", action="store_true", help="缺少验收清单时阻断发布")
+    sp.add_argument("--require-existing-db", action="store_true", help="只读打开已初始化数据库；缺失或无效则退出 2")
     sp.add_argument("--format", choices=["text", "json", "junit"], default="text")
     sp.add_argument("--report", help="以指定格式保存门禁结论")
     sp.set_defaults(func=cmd_gate)
