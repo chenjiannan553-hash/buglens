@@ -37,11 +37,11 @@ python3 -m buglens --db buglens-demo.db export --format html --open-only --out e
 
 ## Connect a release gate to CI
 
-Prepare a current database snapshot before running CI. Make sure the job can read the intended file. An incorrect path can create an empty database. The release name selects a checklist. Defect checks consider the entire database.
+Prepare a current database snapshot before running CI. Make sure the job can read the intended file. By default, an incorrect path can create an empty database. Use `--require-existing-db` to open an initialized BugLens database read-only: missing or invalid core tables cause exit code 2, without creating a database or report. Combine it with `--require-checklist` to also block an empty checklist. SQLite may still need access to WAL sidecar files for a live database. The release name selects a checklist. Defect checks consider the entire database.
 
 ```sh
-python3 -m buglens --db buglens-demo.db gate --release 2.4.0 --require-checklist --format json
-python3 -m buglens --db buglens-demo.db gate --release 2.4.0 --format junit --report export/gate.xml
+python3 -m buglens --db buglens-demo.db gate --release 2.4.0 --require-existing-db --require-checklist --format json
+python3 -m buglens --db buglens-demo.db gate --release 2.4.0 --require-existing-db --format junit --report export/gate.xml
 ```
 
 Run these examples separately. Both return 1 for the demo data. In a real pipeline, preserve the gate exit code and collect the report even if the gate blocks deployment.
